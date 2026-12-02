@@ -16,7 +16,7 @@ from app.schemas.forecast import ForecastOutput, ForecastRequest
 
 
 def _install_stub_rag_modules() -> None:
-    """Stub heavy optional imports (chromadb/langchain_chroma/google_genai/yfinance) so unit tests run offline."""
+    """Stub heavy optional imports so unit tests run offline even on a fresh CI runner."""
     for mod_name in (
         "chromadb",
         "chromadb.config",
@@ -26,6 +26,10 @@ def _install_stub_rag_modules() -> None:
         "aiomysql",
         "pymysql",
         "app.db.mysql_client",
+        "app.tools.financial_extractor_tool",
+        "app.tools.qualitative_analysis_tool",
+        "app.tools.market_data_tool",
+        "app.utils.llm_factory",
     ):
         if mod_name not in sys.modules:
             sys.modules[mod_name] = types.ModuleType(mod_name)
@@ -36,6 +40,10 @@ def _install_stub_rag_modules() -> None:
     sys.modules["langchain_google_genai"].GoogleGenerativeAIEmbeddings = MagicMock()
     sys.modules["langchain_google_genai"].ChatGoogleGenerativeAI = MagicMock()
     sys.modules["app.db.mysql_client"].get_mysql_client = MagicMock()
+    sys.modules["app.tools.financial_extractor_tool"].financial_data_extractor = MagicMock()
+    sys.modules["app.tools.qualitative_analysis_tool"].qualitative_analysis_tool = MagicMock()
+    sys.modules["app.tools.market_data_tool"].market_data_tool = MagicMock()
+    sys.modules["app.utils.llm_factory"].invoke_with_fallback = MagicMock()
 
 
 def test_forecast_request_bounds() -> None:
