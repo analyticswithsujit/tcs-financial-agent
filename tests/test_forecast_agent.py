@@ -25,14 +25,18 @@ def _install_stub_rag_modules() -> None:
         "yfinance",
         "aiomysql",
         "pymysql",
+        "app.db",
         "app.db.mysql_client",
+        "app.tools",
         "app.tools.financial_extractor_tool",
         "app.tools.qualitative_analysis_tool",
         "app.tools.market_data_tool",
         "app.utils.llm_factory",
     ):
         if mod_name not in sys.modules:
-            sys.modules[mod_name] = types.ModuleType(mod_name)
+            m = types.ModuleType(mod_name)
+            m.__path__ = []
+            sys.modules[mod_name] = m
 
     sys.modules["chromadb"].PersistentClient = MagicMock()
     sys.modules["chromadb.config"].Settings = MagicMock()
