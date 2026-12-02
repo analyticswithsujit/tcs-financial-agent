@@ -9,7 +9,10 @@ Key differences from FAISS (used in similar projects):
 """
 
 import logging
+import math
+import re
 import time
+from collections import Counter
 from typing import List, Optional
 
 # Free-tier Gemini embedding quota is 100 requests/min; stay under it with margin.
@@ -110,30 +113,67 @@ def ingest_documents(chunks: List[dict]) -> int:
     return len(texts)
 
 
+def hybrid_rrf_fuse(query: str, dense_items: List[dict], k: int = 6, rrf_k: int = 60) -> List[dict]:
+    """
+    Re-rank dense ChromaDB candidates using BM25 + Dense Reciprocal Rank Fusion (RRF)
+    so exact financial terms (quarters, tickers, metrics) boost semantic matches.
+    """
+    if not dense_items:
+        return []
+    tok_re = re.compile(r"[a-z0-9]+")
+    q_tokens = tok_re.findall(query.lower())
+    doc_tokens = [tok_re.findall(item.get("text", "").lower()) for item in dense_items]
+    n_docs = len(doc_tokens)
+    avgdl = sum(len(t) for t in doc_tokens) / max(n_docs, 1)
+    df: Counter[str] = Counter()
+    for t in doc_tokens:
+        for term in set(t):
+            df[term] += 1
+
+    bm25_scores: list[float] = []
+    k1, b = 1.5, 0.75
+    for tokens in doc_tokens:
+        tf = Counter(tokens)
+        dl = len(tokens)
+        s = 0.0
+        for q in q_tokens:
+            if q not in tf:
+                continue
+            idf = math.log((n_docs - df[q] + 0.5) / (df[q] + 0.5) + 1.0)
+            freq = tf[q]
+            s += idf * (freq * (k1 + 1.0)) / (freq + k1 * (1.0 - b + b * (dl / max(avgdl, 1.0))))
+        bm25_scores.append(s)
+
+    bm25_order = sorted(range(n_docs), key=lambda i: bm25_scores[i], reverse=True)
+    bm25_rank = {idx: r + 1 for r, idx in enumerate(bm25_order)}
+    # dense_items are already ordered by dense similarity
+    fused = []
+    for dense_r, item in enumerate(dense_items, start=1):
+        rrf = (1.0 / (rrf_k + dense_r)) + (1.0 / (rrf_k + bm25_rank[dense_r - 1]))
+        enriched = dict(item)
+        enriched["rrf_score"] = round(rrf, 6)
+        fused.append(enriched)
+    fused.sort(key=lambda x: x["rrf_score"], reverse=True)
+    return fused[:k]
+
+
 def similarity_search(
     query: str,
     k: int = 6,
     filter_financial: bool = False,
 ) -> List[dict]:
     """
-    Semantic search over the vector store.
-
-    Args:
-        query:            Natural-language query string.
-        k:                Number of results to return.
-        filter_financial: If True, restrict results to chunks tagged is_financial=true.
-
-    Returns:
-        List of dicts with keys: text, doc_name, quarter, source, score.
+    Hybrid search over the vector store (ChromaDB dense fetch + BM25/RRF fusion).
     """
     store = _get_store()
     where = {"is_financial": "true"} if filter_financial else None
+    fetch_k = min(k * 2, 20)
 
     try:
-        results = store.similarity_search_with_score(query, k=k, filter=where)
+        results = store.similarity_search_with_score(query, k=fetch_k, filter=where)
     except Exception as exc:
         logger.warning("Filtered search failed (%s) – retrying without filter", exc)
-        results = store.similarity_search_with_score(query, k=k)
+        results = store.similarity_search_with_score(query, k=fetch_k)
 
     output = []
     for doc, score in results:
@@ -146,4 +186,4 @@ def similarity_search(
                 "score": round(float(score), 4),
             }
         )
-    return output
+    return hybrid_rrf_fuse(query, output, k=k)

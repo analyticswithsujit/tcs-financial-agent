@@ -57,7 +57,7 @@ async def forecast_tcs(request: Request, req: ForecastRequest):
     _ensure_services()
 
     request_id = request.headers.get("X-Request-ID", str(uuid4()))
-    payload = req.dict()
+    payload = req.model_dump()
 
     # Log incoming request
     try:
@@ -65,17 +65,22 @@ async def forecast_tcs(request: Request, req: ForecastRequest):
     except Exception as exc:
         logger.warning("Failed to log request %s: %s", request_id, exc)
 
-    # Run agent in thread (non-blocking)
+    # Run agent in thread (non-blocking) with strict timeout so 504 handler is reachable
     try:
         logger.info("Running ForecastAgent for %s (%s)", req.ticker, request_id)
+        cfg = get_settings()
+        timeout_s = float(getattr(cfg, "agent_timeout_seconds", 120.0))
 
-        result = await asyncio.to_thread(
-            _agent.run,
-            ticker=req.ticker,
-            request_id=request_id,
-            quarters=req.quarters,
-            sources=req.sources,
-            include_market=req.include_market,
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _agent.run,
+                ticker=req.ticker,
+                request_id=request_id,
+                quarters=req.quarters,
+                sources=req.sources,
+                include_market=req.include_market,
+            ),
+            timeout=timeout_s,
         )
 
         # Log result

@@ -21,10 +21,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from pydantic import ValidationError
+
 from app.config import get_settings
 from app.rag.chunker import load_and_chunk
 from app.rag.document_loader import load_documents
 from app.rag.vector_store import ingest_documents, is_populated
+from app.schemas.forecast import ForecastOutput
 from app.tools.financial_extractor_tool import financial_data_extractor
 from app.tools.market_data_tool import market_data_tool
 from app.tools.qualitative_analysis_tool import qualitative_analysis_tool
@@ -119,10 +122,18 @@ class ForecastAgent:
             lines = cleaned.split("\n")
             cleaned = "\n".join(lines[1:-1]).strip()
         try:
-            return json.loads(cleaned)
-        except Exception as exc:
-            logger.warning("JSON parse failed (%s) - returning raw", exc)
-            return {"raw_output": raw, "parse_error": str(exc)}
+            parsed = json.loads(cleaned)
+            validated = ForecastOutput.model_validate(parsed)
+            return validated.model_dump()
+        except (json.JSONDecodeError, ValidationError, Exception) as exc:
+            logger.warning("ForecastOutput validation/parse failed (%s) - returning safe schema fallback", exc)
+            fallback = ForecastOutput(
+                overall_outlook="Structured forecast validation failed; see parse_error.",
+                confidence_score=0.0,
+            ).model_dump()
+            fallback["raw_output"] = raw
+            fallback["parse_error"] = str(exc)
+            return fallback
 
     def _run_pipeline(
         self,
