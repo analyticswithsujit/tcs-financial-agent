@@ -17,6 +17,6 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pydantic pydantic-settings fastapi
+          pip install pytest pydantic pydantic-settings fastapi httpx
       - name: Run offline unit tests
         run: python -m pytest tests/ -v
