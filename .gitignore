@@ -37,6 +37,11 @@ doc_cache/
 *.log
 logs/
 
+# Test & coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
 # OS
 .DS_Store
 Thumbs.db

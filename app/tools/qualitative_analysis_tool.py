@@ -6,6 +6,7 @@ automatically retries with gemini-1.5-flash, then gemini-1.5-pro.
 """
 import json
 import logging
+import re
 
 from langchain.tools import tool
 
@@ -49,10 +50,11 @@ ANALYSIS_PROMPT = (
 )
 
 
-def _multi_retrieve(k_per_query: int = 4) -> list:
+def _multi_retrieve(user_query: str = "", k_per_query: int = 4) -> list:
+    queries = ([user_query.strip()] if user_query and user_query.strip() else []) + THEME_QUERIES
     seen = set()
     all_chunks = []
-    for query in THEME_QUERIES:
+    for query in queries:
         chunks = similarity_search(query, k=k_per_query, filter_financial=False)
         for c in chunks:
             key = c["text"][:120]
@@ -69,12 +71,20 @@ def _format_context(chunks: list) -> str:
     return "\n\n---\n\n".join(parts)
 
 
+_POSITIVE_PATTERN = re.compile(
+    r"\b(?:growth|growing|strong|wins?|winning|opportunit(?:y|ies)|demand|expand\w*|momentum|optimistic)\b",
+    re.IGNORECASE,
+)
+_CAUTIOUS_PATTERN = re.compile(
+    r"\b(?:uncertain\w*|headwinds?|pressures?|challenging|risks?|slow\w*|declin\w*|macro)\b",
+    re.IGNORECASE,
+)
+
+
 def _score_sentiment(text: str) -> float:
-    positive = ["growth", "strong", "win", "opportunity", "demand", "expand", "momentum", "optimistic"]
-    cautious = ["uncertain", "headwind", "pressure", "challenging", "risk", "slow", "decline", "macro"]
-    t = text.lower()
-    p = sum(t.count(w) for w in positive)
-    c = sum(t.count(w) for w in cautious)
+    """Compute a word-boundary sentiment ratio in [0.0, 1.0]."""
+    p = len(_POSITIVE_PATTERN.findall(text))
+    c = len(_CAUTIOUS_PATTERN.findall(text))
     total = p + c
     return round(p / total, 2) if total > 0 else 0.5
 
@@ -87,7 +97,7 @@ def qualitative_analysis_tool(query: str) -> str:
     and risks, then synthesises a structured sentiment summary. Input can be
     any question about TCS management tone or outlook.
     """
-    chunks = _multi_retrieve(k_per_query=4)
+    chunks = _multi_retrieve(user_query=query, k_per_query=4)
     if not chunks:
         return json.dumps({"error": "No concall documents found in vector store."})
 
