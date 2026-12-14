@@ -152,6 +152,11 @@ HEADERS = {
 }
 
 
+def _is_valid_pdf(data: bytes) -> bool:
+    """Verify downloaded payload begins with the PDF magic header."""
+    return data.lstrip().startswith(b"%PDF-")
+
+
 def _fetch_pdf(url: str, name: str, cache_dir: Path) -> bytes | None:
     """Download a single PDF, using local cache to avoid re-fetching."""
     cached = cache_dir / name
@@ -168,6 +173,9 @@ def _fetch_pdf(url: str, name: str, cache_dir: Path) -> bytes | None:
             if len(data) < 512:
                 logger.warning("Suspiciously small response for %s (%d bytes) – skipping", name, len(data))
                 return None
+            if not _is_valid_pdf(data):
+                logger.warning("Response for %s is not a valid PDF (missing %%PDF- header) – skipping", name)
+                return None
             cached.write_bytes(data)
             time.sleep(0.5)   # polite delay
             return data
@@ -178,7 +186,25 @@ def _fetch_pdf(url: str, name: str, cache_dir: Path) -> bytes | None:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-def load_documents(quarters: int = 3, sources: List[str] = None) -> List[dict]:
+def get_candidate_documents(quarters: int = 3, sources: List[str] = None) -> List[dict]:
+    """Return candidate document metadata dicts for the requested quarters and sources."""
+    if sources is None:
+        sources = ["screener", "company-ir"]
+
+    candidates = []
+    if "screener" in sources:
+        candidates.extend(SCREENER_QUARTERLY_PDFS[:quarters])
+    if "company-ir" in sources:
+        candidates.extend(CONCALL_TRANSCRIPTS[:quarters])
+        candidates.extend(TCS_FACTSHEETS[:quarters])
+    return candidates
+
+
+def load_documents(
+    quarters: int = 3,
+    sources: List[str] = None,
+    only_names: set[str] | None = None,
+) -> List[dict]:
     """
     Download TCS financial PDFs and return a list of document dicts:
       { "name": str, "content": bytes, "quarter": str, "source": str }
@@ -190,16 +216,9 @@ def load_documents(quarters: int = 3, sources: List[str] = None) -> List[dict]:
     cache_dir = Path(cfg.doc_cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    if sources is None:
-        sources = ["screener", "company-ir"]
-
-    # Build the full candidate list
-    candidates = []
-    if "screener" in sources:
-        candidates.extend(SCREENER_QUARTERLY_PDFS[:quarters])
-    if "company-ir" in sources:
-        candidates.extend(CONCALL_TRANSCRIPTS[:quarters])
-        candidates.extend(TCS_FACTSHEETS[:quarters])
+    candidates = get_candidate_documents(quarters=quarters, sources=sources)
+    if only_names is not None:
+        candidates = [meta for meta in candidates if meta["name"] in only_names]
 
     docs = []
     for meta in candidates:

@@ -60,6 +60,20 @@ def is_populated() -> bool:
         return False
 
 
+def get_ingested_doc_names() -> set[str]:
+    """Return the set of document names currently indexed in ChromaDB."""
+    try:
+        data = _get_store()._collection.get(include=["metadatas"]) or {}
+        metadatas = data.get("metadatas") or []
+        return {
+            m["doc_name"]
+            for m in metadatas
+            if isinstance(m, dict) and m.get("doc_name")
+        }
+    except Exception:
+        return set()
+
+
 def ingest_documents(chunks: List[dict]) -> int:
     """
     Add chunks to ChromaDB.  Chunks already present (same chunk_id) are skipped.

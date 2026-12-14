@@ -18,6 +18,7 @@ Key design decisions vs friend's project:
 """
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -25,8 +26,8 @@ from pydantic import ValidationError
 
 from app.config import get_settings
 from app.rag.chunker import load_and_chunk
-from app.rag.document_loader import load_documents
-from app.rag.vector_store import ingest_documents, is_populated
+from app.rag.document_loader import get_candidate_documents, load_documents
+from app.rag.vector_store import get_ingested_doc_names, ingest_documents, is_populated
 from app.schemas.forecast import ForecastOutput
 from app.tools.financial_extractor_tool import financial_data_extractor
 from app.tools.market_data_tool import market_data_tool
@@ -88,12 +89,34 @@ SYNTHESIS_PROMPT = (
 )
 
 
+def _normalize_market_ticker(ticker: str) -> str:
+    """Ensure Indian equities default to NSE suffix for Yahoo Finance lookups."""
+    cleaned = ticker.strip().upper()
+    if "." not in cleaned and cleaned == "TCS":
+        return "TCS.NS"
+    return cleaned
+
+
 def _ingest_if_needed(quarters: int, sources: List[str]) -> None:
+    candidates = get_candidate_documents(quarters=quarters, sources=sources)
+    expected_names = {doc["name"] for doc in candidates}
+
     if is_populated():
-        logger.info("Vector store already populated - skipping ingestion")
+        ingested_names = get_ingested_doc_names()
+        missing_names = expected_names - ingested_names
+        if not missing_names:
+            logger.info("Vector store already covers all %d requested documents - skipping ingestion", len(expected_names))
+            return
+        logger.info("Vector store missing %d requested document(s) - ingesting delta...", len(missing_names))
+        raw_docs = load_documents(quarters=quarters, sources=sources, only_names=missing_names)
+    else:
+        logger.info("Vector store empty - loading and indexing documents...")
+        raw_docs = load_documents(quarters=quarters, sources=sources)
+
+    if not raw_docs:
+        logger.warning("No documents downloaded for ingestion")
         return
-    logger.info("Vector store empty - loading and indexing documents...")
-    raw_docs = load_documents(quarters=quarters, sources=sources)
+
     chunks = load_and_chunk(raw_docs)
     added = ingest_documents(chunks)
     logger.info("Ingested %d chunks into ChromaDB", added)
@@ -118,13 +141,19 @@ class ForecastAgent:
 
     def _parse_output(self, raw: str) -> dict:
         cleaned = raw.strip()
-        if cleaned.startswith("```"):
-            lines = cleaned.split("\n")
-            cleaned = "\n".join(lines[1:-1]).strip()
+        fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
+        if fence_match:
+            cleaned = fence_match.group(1).strip()
+
         try:
-            parsed = json.loads(cleaned)
-            validated = ForecastOutput.model_validate(parsed)
-            return validated.model_dump()
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError:
+                start, end = cleaned.find("{"), cleaned.rfind("}")
+                if start == -1 or end <= start:
+                    raise
+                parsed = json.loads(cleaned[start : end + 1])
+            return ForecastOutput.model_validate(parsed).model_dump()
         except (json.JSONDecodeError, ValidationError, Exception) as exc:
             logger.warning("ForecastOutput validation/parse failed (%s) - returning safe schema fallback", exc)
             fallback = ForecastOutput(
@@ -160,7 +189,7 @@ class ForecastAgent:
 
         market_data = "Not requested"
         if include_market:
-            market_data = market_data_tool.invoke(ticker)
+            market_data = market_data_tool.invoke(_normalize_market_ticker(ticker))
             tools_used.append("market_data_tool")
 
         prompt = SYNTHESIS_PROMPT.format(
