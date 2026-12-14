@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     # ── Alpha Vantage (optional – market data) ────────────────────────────────
     alpha_vantage_key: str = ""
 
+    # ── Agent execution timeout (first run includes PDF download + embedding) ─
+    agent_timeout_seconds: float = 600.0
+
     model_config = {"env_file": ".env", "case_sensitive": False}
 
 

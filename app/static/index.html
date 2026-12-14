@@ -345,7 +345,7 @@
 
   <script>
     let marketEnabled = false;
-    let stepTimer = null;
+    let stepTimers = [];
     let currentStep = 0;
 
     const STEPS = [
@@ -420,13 +420,20 @@
       }
     }
 
+    function clearStepTimers() {
+      stepTimers.forEach(id => clearTimeout(id));
+      stepTimers = [];
+    }
+
     function startStepTimer() {
+      clearStepTimers();
       currentStep = 0;
       advanceStep(0);
       let accumulated = 0;
       STEP_DURATIONS.forEach((dur, i) => {
         accumulated += dur;
-        setTimeout(() => { if (i + 1 < STEPS.length) advanceStep(i + 1); }, accumulated);
+        const id = setTimeout(() => { if (i + 1 < STEPS.length) advanceStep(i + 1); }, accumulated);
+        stepTimers.push(id);
       });
     }
 
@@ -463,6 +470,7 @@
         renderResults(data, ticker);
 
       } catch (err) {
+        clearStepTimers();
         document.getElementById('loading-section').classList.add('hidden');
         document.getElementById('error-section').classList.remove('hidden');
         document.getElementById('error-msg').textContent = err.message;
@@ -472,6 +480,7 @@
 
     // ── Render results ────────────────────────────────────────────────────────
     function renderResults(data, ticker) {
+      clearStepTimers();
       document.getElementById('loading-section').classList.add('hidden');
 
       const r = data.result_json || {};
@@ -563,6 +572,7 @@
     }
 
     function resetUI() {
+      clearStepTimers();
       document.getElementById('results-section').classList.add('hidden');
       document.getElementById('error-section').classList.add('hidden');
       document.getElementById('market-section').classList.add('hidden');
