@@ -3,6 +3,16 @@ import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
+def _has_real_module(name: str) -> bool:
+    """Return True only if a real (non-stub) package is available."""
+    if name in sys.modules:
+        return getattr(sys.modules[name], "__file__", None) is not None
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ValueError, ModuleNotFoundError):
+        return False
+
+
 class AsyncContextManagerMock:
     def __init__(self, return_value):
         self.return_value = return_value
@@ -65,12 +75,12 @@ def mock_external_deps(monkeypatch):
     monkeypatch.setattr(config, "get_settings", lambda: settings_mock)
 
     # Patch optional heavy deps only when installed (not stubbed by offline CI)
-    if importlib.util.find_spec("chromadb") and importlib.util.find_spec("langchain_chroma"):
+    if _has_real_module("chromadb") and _has_real_module("langchain_chroma"):
         monkeypatch.setattr("app.rag.vector_store.GoogleGenerativeAIEmbeddings", lambda **k: mock_embeddings)
         monkeypatch.setattr("app.rag.vector_store.Chroma", lambda **k: mock_chroma_instance)
         monkeypatch.setattr("app.rag.vector_store.chromadb.PersistentClient", lambda **k: mock_chromadb_client)
 
-    if importlib.util.find_spec("langchain_google_genai"):
+    if _has_real_module("langchain_google_genai"):
         monkeypatch.setattr("app.utils.llm_factory.ChatGoogleGenerativeAI", lambda **k: mock_chat_llm)
 
     # Setup database mocks
@@ -86,7 +96,7 @@ def mock_external_deps(monkeypatch):
 
     mock_session_maker = MagicMock(return_value=AsyncContextManagerMock(mock_session))
 
-    if importlib.util.find_spec("sqlalchemy"):
+    if _has_real_module("sqlalchemy"):
         monkeypatch.setattr("app.db.mysql_client._engine", mock_engine)
         monkeypatch.setattr("app.db.mysql_client._async_session", mock_session_maker)
         monkeypatch.setattr("app.db.mysql_client._get_engine", lambda: mock_engine)
