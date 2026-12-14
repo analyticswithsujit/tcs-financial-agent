@@ -51,13 +51,17 @@ def _reset_runtime_singletons(chroma_dir: str, collection: str) -> None:
 
 
 def _extract_ground_truth(target_quarter: str, cache_dir: Path) -> dict:
-    """Download the target quarter's PDFs and extract reported actuals."""
+    """Download the target quarter's documents and extract reported actuals."""
     candidates = [
-        d for d in (document_loader.SCREENER_QUARTERLY_PDFS + document_loader.TCS_FACTSHEETS)
+        d for d in (
+            document_loader.SCREENER_QUARTERLY_PDFS
+            + document_loader.TCS_FACTSHEETS
+            + document_loader.CONCALL_TRANSCRIPTS
+        )
         if d["quarter"] == target_quarter
     ]
     if not candidates:
-        raise ValueError(f"No source PDFs configured for hold-out quarter: {target_quarter}")
+        raise ValueError(f"No source documents configured for hold-out quarter: {target_quarter}")
 
     docs = []
     for meta in candidates:
@@ -70,9 +74,13 @@ def _extract_ground_truth(target_quarter: str, cache_dir: Path) -> dict:
                 "source": meta["source"],
             })
 
+    screener_table = document_loader._fetch_screener_public_table(quarters=8)
+    if screener_table:
+        docs.insert(0, screener_table)
+
     if not docs:
         raise RuntimeError(
-            f"Could not download any PDFs for hold-out quarter {target_quarter}. "
+            f"Could not download any documents for hold-out quarter {target_quarter}. "
             "Check network access or URL availability."
         )
 
@@ -119,6 +127,7 @@ def run_backtest(target_quarter: str, train_quarters: int, include_market: bool)
     orig_screener = list(document_loader.SCREENER_QUARTERLY_PDFS)
     orig_concall = list(document_loader.CONCALL_TRANSCRIPTS)
     orig_facts = list(document_loader.TCS_FACTSHEETS)
+    orig_screener_table = document_loader._fetch_screener_public_table
 
     def _before_target(items: list) -> list:
         idx = next((i for i, d in enumerate(items) if d["quarter"] == target_quarter), -1)
@@ -128,8 +137,10 @@ def run_backtest(target_quarter: str, train_quarters: int, include_market: bool)
         document_loader.SCREENER_QUARTERLY_PDFS = _before_target(orig_screener)
         document_loader.CONCALL_TRANSCRIPTS = _before_target(orig_concall)
         document_loader.TCS_FACTSHEETS = _before_target(orig_facts)
+        # Prevent future-quarter leakage via live Screener HTML table
+        document_loader._fetch_screener_public_table = lambda quarters=3: None
 
-        with tempfile.TemporaryDirectory(prefix="tcs_backtest_chroma_") as tmp_chroma:
+        with tempfile.TemporaryDirectory(prefix="tcs_backtest_chroma_", ignore_cleanup_errors=True) as tmp_chroma:
             _reset_runtime_singletons(tmp_chroma, "backtest_collection")
             print(f"[2/3] Running ForecastAgent using {train_quarters} prior quarter(s)...")
             agent = ForecastAgent()
@@ -144,6 +155,7 @@ def run_backtest(target_quarter: str, train_quarters: int, include_market: bool)
         document_loader.SCREENER_QUARTERLY_PDFS = orig_screener
         document_loader.CONCALL_TRANSCRIPTS = orig_concall
         document_loader.TCS_FACTSHEETS = orig_facts
+        document_loader._fetch_screener_public_table = orig_screener_table
 
     if res.get("status") != "success":
         print(f"[ERROR] ForecastAgent failed: {res.get('error')}")

@@ -186,9 +186,10 @@ The setup script creates `.env` automatically. You can edit it manually if neede
 |---|---|---|
 | `GOOGLE_API_KEY` | – | **Required** — from aistudio.google.com |
 | `GOOGLE_MODEL` | `gemini-flash-latest` | Primary Gemini model (fallback chain kicks in on errors) |
-| `MYSQL_PASSWORD` | `tcsagent2024` | MySQL root password |
+| `MYSQL_PASSWORD` | `tcsagent2024` | Local-dev default MySQL root password (change for non-local deployments) |
 | `MYSQL_DB` | `tcs_forecast` | Database name |
 | `CHROMA_PERSIST_DIR` | `./chroma_db` | ChromaDB storage |
+| `AGENT_TIMEOUT_SECONDS` | `600` | Request timeout in seconds (covers first-run PDF indexing + rate-limit pauses) |
 
 ---
 
@@ -275,6 +276,21 @@ tcs-financial-agent/
     ├── config.py
     └── main.py
 ```
+
+---
+
+## Hybrid Retrieval, Testing & Backtesting
+
+- **Hybrid RAG Retrieval**: `app/rag/vector_store.py` combines ChromaDB dense cosine similarity with BM25 lexical scoring via Reciprocal Rank Fusion (`hybrid_rrf_fuse`) so exact financial terms (quarters, tickers, margins) rank accurately.
+- **Automated Test Suite**:
+  ```bash
+  python -m pytest tests/ -v
+  python eval_rag.py
+  ```
+- **Walk-Forward Accuracy Backtest** (requires `GOOGLE_API_KEY` in `.env` and network access):
+  ```bash
+  python scripts/run_accuracy_backtest.py --target-quarter "Q4 FY26" --train-quarters 3
+  ```
 
 ---
 

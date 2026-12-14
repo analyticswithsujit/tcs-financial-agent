@@ -140,7 +140,10 @@ def load_and_chunk(documents: List[dict]) -> List[dict]:
             continue
 
         logger.info("Extracting text from %s ...", name)
-        text = _extract_text(pdf_bytes)
+        if doc.get("format") == "text":
+            text = pdf_bytes.decode("utf-8", errors="ignore")
+        else:
+            text = _extract_text(pdf_bytes)
 
         if not text.strip():
             logger.warning("Zero text extracted from %s", name)

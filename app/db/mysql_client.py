@@ -42,7 +42,7 @@ class ForecastLog(Base):
     tools_used = Column(JSON)
     processing_time_s = Column(Float)
     error_message = Column(Text)
-    llm_provider = Column(String(32), default="openai")
+    llm_provider = Column(String(32), default="google")
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 

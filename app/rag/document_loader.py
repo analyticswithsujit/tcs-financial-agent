@@ -12,6 +12,7 @@ These are the same document types visible at:
 import io
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import List
@@ -81,19 +82,19 @@ CONCALL_TRANSCRIPTS = [
     },
     {
         "name": "TCS_Q2FY26_ConcallTranscript.pdf",
-        "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=a6c2e5f1-3b94-4d7a-9f15-cc8b8e2a1234.pdf",
+        "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=56f7fbb9-5cf4-49e1-95ef-62af7ad2a999.pdf",
         "quarter": "Q2 FY26",
         "source": "company-ir",
     },
     {
         "name": "TCS_Q1FY26_ConcallTranscript.pdf",
-        "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=b2d4f891-7c3a-4e2f-8a67-dd9a5c3b5678.pdf",
+        "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=9cee0fdb-07a3-4dc6-af7a-40dce51e1348.pdf",
         "quarter": "Q1 FY26",
         "source": "company-ir",
     },
     {
         "name": "TCS_Q4FY25_ConcallTranscript.pdf",
-        "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=e3f5a012-8d4b-5c3f-9b78-ee0b6d4c6789.pdf",
+        "url": "https://www.bseindia.com/stockinfo/AnnPdfOpen.aspx?Pname=d3f70d49-123f-40d6-a0a9-b584546c8c63.pdf",
         "quarter": "Q4 FY25",
         "source": "company-ir",
     },
@@ -200,6 +201,52 @@ def get_candidate_documents(quarters: int = 3, sources: List[str] = None) -> Lis
     return candidates
 
 
+_SCREENER_CONSOLIDATED_URL = "https://www.screener.in/company/TCS/consolidated/"
+
+
+def _fetch_screener_public_table(quarters: int = 3) -> dict | None:
+    """
+    Fallback when screener.in quarterly PDF endpoints redirect to /register/:
+    parse the public consolidated quarterly P&L table from Screener HTML.
+    """
+    try:
+        with httpx.Client(follow_redirects=True, timeout=20) as client:
+            resp = client.get(_SCREENER_CONSOLIDATED_URL, headers={"User-Agent": HEADERS["User-Agent"]})
+            resp.raise_for_status()
+            html = resp.text
+        sec = re.search(r'<section id="quarters".*?</section>', html, re.DOTALL)
+        if not sec:
+            return None
+        rows = re.findall(r"<tr[^>]*>(.*?)</tr>", sec.group(0), re.DOTALL)
+        parsed_rows = []
+        for row in rows:
+            cells = [
+                re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).replace("&nbsp;", " ").strip()
+                for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.DOTALL)
+            ]
+            if cells:
+                parsed_rows.append(cells)
+        if len(parsed_rows) < 2:
+            return None
+        headers = parsed_rows[0]
+        keep_indices = [0] + list(range(max(1, len(headers) - quarters), len(headers)))
+        lines = ["TCS Consolidated Quarterly Results (Source: screener.in, INR Crore):"]
+        for cells in parsed_rows:
+            selected = [cells[i] for i in keep_indices if i < len(cells)]
+            lines.append(" | ".join(selected))
+        text = "\n\n".join(lines)
+        return {
+            "name": "TCS_Screener_QuarterlyTable.txt",
+            "content": text.encode("utf-8"),
+            "quarter": f"Last {quarters} quarters",
+            "source": "screener",
+            "format": "text",
+        }
+    except Exception as exc:
+        logger.warning("Failed to fetch public Screener quarterly table: %s", exc)
+        return None
+
+
 def load_documents(
     quarters: int = 3,
     sources: List[str] = None,
@@ -232,6 +279,11 @@ def load_documents(
                     "source": meta["source"],
                 }
             )
+
+    if (sources is None or "screener" in sources) and not any(d["source"] == "screener" for d in docs):
+        table_doc = _fetch_screener_public_table(quarters=quarters)
+        if table_doc:
+            docs.append(table_doc)
 
     logger.info("Loaded %d documents total", len(docs))
     return docs

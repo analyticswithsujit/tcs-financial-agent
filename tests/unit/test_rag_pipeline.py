@@ -144,3 +144,62 @@ def test_similarity_search(mock_external_deps):
     assert results[0]["doc_name"] == "TCS_Q4FY26_QuarterlyResult.pdf"
     assert results[0]["quarter"] == "Q4 FY26"
     assert results[0]["source"] == "screener"
+
+
+def test_load_and_chunk_text_format():
+    docs = [
+        {
+            "name": "TCS_Screener_QuarterlyTable.txt",
+            "content": (
+                "TCS Consolidated Quarterly Results (Source: screener.in, INR Crore):\n\n"
+                "Period | Dec 2025 | Mar 2026\n\n"
+                "Sales | 67,087 | 70,698\n\n"
+                "Net Profit | 10,720 | 13,784 | EPS | 29.45 | 37.92"
+            ).encode("utf-8"),
+            "quarter": "Last 2 quarters",
+            "source": "screener",
+            "format": "text",
+        }
+    ]
+    chunks = load_and_chunk(docs)
+    assert len(chunks) >= 1
+    assert chunks[0]["is_financial"] is True
+    assert "70,698" in chunks[0]["text"]
+
+
+def test_screener_public_table_fallback(mock_external_deps, tmp_path, monkeypatch):
+    from app import config
+    from app.rag import document_loader
+
+    settings_mock = config.get_settings()
+    settings_mock.doc_cache_dir = str(tmp_path)
+    monkeypatch.setattr(config, "get_settings", lambda: settings_mock)
+
+    sample_html = (
+        '<html><section id="quarters"><table>'
+        '<tr><th></th><th>Dec 2025</th><th>Mar 2026</th></tr>'
+        '<tr><td>Sales</td><td>67,087</td><td>70,698</td></tr>'
+        '<tr><td>Net Profit</td><td>10,720</td><td>13,784</td></tr>'
+        '</table></section></html>'
+    )
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value = mock_client
+
+    def fake_get(url, **kwargs):
+        resp = MagicMock()
+        if "consolidated" in url:
+            resp.status_code = 200
+            resp.text = sample_html
+        else:
+            resp.status_code = 200
+            resp.content = b"<html>login wall " + b"x" * 1000 + b"</html>"
+        return resp
+
+    mock_client.get.side_effect = fake_get
+    monkeypatch.setattr("httpx.Client", lambda *a, **k: mock_client)
+
+    docs = document_loader.load_documents(quarters=2, sources=["screener"])
+    assert len(docs) == 1
+    assert docs[0]["name"] == "TCS_Screener_QuarterlyTable.txt"
+    assert docs[0]["format"] == "text"
+    assert b"70,698" in docs[0]["content"]

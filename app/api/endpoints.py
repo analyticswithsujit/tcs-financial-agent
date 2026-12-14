@@ -10,6 +10,7 @@ Endpoints (aligned with task requirements):
 import asyncio
 import importlib.util
 import logging
+import time
 from typing import Optional
 from uuid import uuid4
 
@@ -66,10 +67,11 @@ async def forecast_tcs(request: Request, req: ForecastRequest):
         logger.warning("Failed to log request %s: %s", request_id, exc)
 
     # Run agent in thread (non-blocking) with strict timeout so 504 handler is reachable
+    started_at = time.monotonic()
     try:
         logger.info("Running ForecastAgent for %s (%s)", req.ticker, request_id)
         cfg = get_settings()
-        timeout_s = float(getattr(cfg, "agent_timeout_seconds", 120.0))
+        timeout_s = float(getattr(cfg, "agent_timeout_seconds", 600.0))
 
         result = await asyncio.wait_for(
             asyncio.to_thread(
@@ -82,6 +84,7 @@ async def forecast_tcs(request: Request, req: ForecastRequest):
             ),
             timeout=timeout_s,
         )
+        elapsed_s = round(time.monotonic() - started_at, 2)
 
         # Log result
         try:
@@ -89,6 +92,7 @@ async def forecast_tcs(request: Request, req: ForecastRequest):
                 request_uuid=request_id,
                 result=result.get("result_json"),
                 tools_used=result.get("tools_used", []),
+                processing_time_s=elapsed_s,
                 status=result.get("status", "success"),
                 error_message=result.get("error"),
             )
@@ -103,6 +107,7 @@ async def forecast_tcs(request: Request, req: ForecastRequest):
             request_id=request_id,
             result_json=result.get("result_json"),
             tools_used=result.get("tools_used", []),
+            processing_time_s=elapsed_s,
         )
 
     except HTTPException:
@@ -154,8 +159,11 @@ async def health_capabilities():
             return False
 
     db_ok = False
-    if _db:
-        db_ok = await _db.check_health()
+    try:
+        db = _db or get_mysql_client()
+        db_ok = await db.check_health()
+    except Exception:
+        db_ok = False
 
     cfg = get_settings()
 

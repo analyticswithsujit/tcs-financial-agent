@@ -79,4 +79,4 @@ class HealthResponse(BaseModel):
     db_connected: bool
     vector_store_ready: bool
     pdf_tools: Dict[str, bool]
-    llm_provider: str = "openai"
+    llm_provider: str = "google"
